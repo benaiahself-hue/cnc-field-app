@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Jim's CNC">
+<title>Jim's CNC Field App</title><style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1b;--muted:#6b6a66;--line:#dddbd5;--acc:#2b5fd9}
+@media (prefers-color-scheme:dark){:root{--bg:#141414;--card:#1e1e1e;--ink:#eee;--muted:#9a9a9a;--line:#333;--acc:#6f9bff}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:16px 16px 4px}h1{margin:0;font-size:22px}.sub{margin:2px 0;color:var(--muted);font-size:13px}
+nav{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px}nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;border-radius:999px;font-size:14px}
+nav button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+main{padding:8px 16px 40px;max-width:720px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+h2{font-size:17px;margin:0 0 8px}label.item{display:flex;gap:10px;padding:6px 0;align-items:flex-start}
+.btn{border:0;background:var(--acc);color:#fff;padding:10px 16px;border-radius:10px;font-size:15px;margin:6px 6px 0 0}.btn.q{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+textarea,input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line);font-size:14px}.muted{color:var(--muted);font-size:13px}
+</style></head>
+<body>
+<header><h1>Jim's CNC Field App</h1><p class="sub">Starter build · nothing leaves this device</p></header>
+<nav id="tabs"></nav>
+<main id="view"></main>
+<script>
+// Job intake checklist: what the customer sends before Jim drives out.
+// Source: Jim interview, Nov 23 2026. Edit freely.
+window.INTAKE = [
+  { group: "The machine", items: [
+    "Make, model, year, serial (photo of the nameplate)",
+    "Controller / HMI type",
+    "Manual on hand? Paper or PDF? Registered with the manufacturer?",
+    "What it's attached to (conveyors, loaders, other equipment)"] },
+  { group: "The problem", items: [
+    "Photo of the HMI alarm screen before it's cleared",
+    "When it started, and what changed right before",
+    "Is the person who normally runs it available to show how it's run?",
+    "Did a previous operator leave? Any known bypasses or jumpers?"] },
+  { group: "Photos", items: [
+    "Whole machine, front and back",
+    "Control cabinet door with its labels",
+    "Air regulator gauge at the machine",
+    "Anything leaking, burnt, broken or loose"] },
+  { group: "The business side", items: [
+    "What a day down costs them (for a priority quote)",
+    "Priority / same-day wanted, or schedule it",
+    "Who approves the work and pays the invoice"] }
+];
+
+// Dead-machine card. Jim's words: "lack of air pressure, safety circuits and proper voltage"
+// keep a machine completely dead. Order after step 3 is a starter; Jim to confirm.
+window.DEAD_MACHINE = [
+  { q: "Proper voltage coming in?", ifNo: ["Check incoming power at the main disconnect, all phases", "Check the control transformer and control fuses", "Note readings in the job log"] },
+  { q: "Air pressure at spec, and the air pressure sensor reading it?", ifNo: ["Check the regulator gauge at the machine, not just the compressor", "Check the air pressure switch / sensor and its PLC input", "Look for leaks, closed valves, water in the lines"] },
+  { q: "Safety circuit made? (e-stops, doors, safety release)", ifNo: ["Walk every e-stop and door interlock", "Check the safety relay status lights", "Test components one at a time to find the open link"] },
+  { q: "Anything jumpered or bypassed by a previous operator?", ifNo: ["Log every jumper found: where, what it defeats, photo", "Compare against the schematic for that cabinet", "Clear the log before handing the machine back"] },
+  { q: "What does the HMI alarm screen say?", ifNo: ["Photo the alarm list and history", "Look the code up in the machine's manual", "Add it to the fault card for this model"] },
+  { q: "Operator can recreate the problem?", ifNo: ["Ask: show me exactly how you run it every day", "Ask: what changed since it last ran right?", "Capture a note of what you see"] }
+];
+
+// PLACEHOLDERS. Makers heard in a rough machine transcript; Jim to confirm. No manuals loaded yet.
+window.MACHINES = [
+  { maker: "SCM", type: "CNC nesting router", note: "Jim is SCM-certified", manual: null },
+  { maker: "Homag (to confirm)", type: "CNC router / panel equipment", note: "Heard as 'home'", manual: null },
+  { maker: "Biesse (to confirm)", type: "CNC router / panel equipment", note: "Heard as 'BSE'", manual: null },
+  { maker: "M12 (to confirm)", type: "3-axis CNC nesting router", note: "Jim has the manual", manual: null }
+];
+
+// Jim's CNC Field App — plain JS, no build step. State is kept in this browser only (localStorage).
+const TABS = [["howto","How to use"],["intake","Intake"],["dead","Dead machine"],["library","Manuals"],["capture","Capture"]];
+const store = { get:(k,d)=>JSON.parse(localStorage.getItem("jim."+k)||JSON.stringify(d)), set:(k,v)=>localStorage.setItem("jim."+k,JSON.stringify(v)) };
+let tab = "howto", step = 0, failAt = null;
+const el = (h)=>{const d=document.createElement("div");d.innerHTML=h;return d;};
+const esc = (s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function nav(){const n=document.getElementById("tabs");n.innerHTML="";TABS.forEach(([id,l])=>{const b=document.createElement("button");b.textContent=l;if(id===tab)b.className="on";b.onclick=()=>{tab=id;render();};n.appendChild(b);});}
+
+function intake(v){
+  const checked = store.get("intake",{});
+  INTAKE.forEach(g=>{const c=el(`<div class="card"><h2>${esc(g.group)}</h2></div>`).firstChild;
+    g.items.forEach(it=>{const l=el(`<label class="item"><input type="checkbox" style="width:auto"> <span>${esc(it)}</span></label>`).firstChild;
+      const cb=l.querySelector("input");cb.checked=!!checked[it];cb.onchange=()=>{checked[it]=cb.checked;store.set("intake",checked);};c.appendChild(l);});
+    v.appendChild(c);});
+  const q=el(`<div class="card"><h2>Priority quote</h2>
+    <p class="muted">Cost per day down ($)</p><input id="cpd" type="number" value="8000">
+    <p class="muted">Days until factory tech / days until Jim</p><input id="fd" type="number" value="7"><input id="jd" type="number" value="1" style="margin-top:6px">
+    <p id="out"></p></div>`).firstChild; v.appendChild(q);
+  const calc=()=>{const c=+q.querySelector("#cpd").value||0,f=+q.querySelector("#fd").value||0,j=+q.querySelector("#jd").value||0,s=Math.max(f-j,0)*c;
+    q.querySelector("#out").textContent=`Customer avoids $${s.toLocaleString()} of downtime. Priority fee at 25%: $${Math.round(s*.25).toLocaleString()}.`;};
+  q.querySelectorAll("input").forEach(i=>i.oninput=calc);calc();
+}
+
+function dead(v){
+  if(failAt!==null){const s=DEAD_MACHINE[failAt];v.appendChild(el(`<div class="card"><h2>Found it at: ${esc(s.q)}</h2><ol>${s.ifNo.map(x=>`<li>${esc(x)}</li>`).join("")}</ol><button class="btn q" id="r">Start over</button></div>`));}
+  else if(step>=DEAD_MACHINE.length){v.appendChild(el(`<div class="card"><h2>All first checks passed</h2><p>Go to the model's fault cards and manual.</p><button class="btn q" id="r">Start over</button></div>`));}
+  else{const s=DEAD_MACHINE[step];v.appendChild(el(`<div class="card"><p class="muted">Step ${step+1} of ${DEAD_MACHINE.length}</p><h2>${esc(s.q)}</h2><button class="btn" id="y">Yes, OK</button><button class="btn q" id="n">No</button></div>`));
+    v.querySelector("#y").onclick=()=>{step++;render();};v.querySelector("#n").onclick=()=>{failAt=step;render();};}
+  const r=v.querySelector("#r");if(r)r.onclick=()=>{step=0;failAt=null;render();};
+}
+
+function library(v){
+  v.appendChild(el(`<div class="card"><h2>Machines & manuals</h2><table><tr><th>Maker</th><th>Type</th><th>Manual</th><th>Note</th></tr>${MACHINES.map(m=>`<tr><td>${esc(m.maker)}</td><td>${esc(m.type)}</td><td>${m.manual?`<a href="${esc(m.manual)}">open</a>`:"not loaded"}</td><td>${esc(m.note)}</td></tr>`).join("")}</table><p class="muted">Placeholders until Jim confirms. Put PDFs in manuals/ and set the manual path in data/machines.js.</p></div>`));
+}
+
+function capture(v){
+  const notes=store.get("notes",[]);
+  const c=el(`<div class="card"><h2>Talk while you work</h2><p class="muted">Type or dictate (phone keyboard mic) what you see. Fill the fields to make a playbook entry.</p>
+   <input id="m" placeholder="Machine (maker / model)"><textarea id="t" rows="4" placeholder="What I see, what I checked, what fixed it" style="margin-top:6px"></textarea>
+   <input id="c" placeholder="Root cause" style="margin-top:6px"><input id="f" placeholder="Fix" style="margin-top:6px"><button class="btn" id="a">Save entry</button><button class="btn q" id="x">Export playbook</button></div>`).firstChild;
+  v.appendChild(c);
+  c.querySelector("#a").onclick=()=>{const e={when:new Date().toLocaleString(),machine:c.querySelector("#m").value,talk:c.querySelector("#t").value,cause:c.querySelector("#c").value,fix:c.querySelector("#f").value};if(!e.talk.trim())return;notes.unshift(e);store.set("notes",notes);render();};
+  c.querySelector("#x").onclick=()=>{const md="# Jim's Playbook\n\n"+notes.map(n=>`## ${n.machine||"Unknown machine"} — ${n.when}\n- What I saw: ${n.talk}\n- Root cause: ${n.cause}\n- Fix: ${n.fix}\n`).join("\n");
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([md],{type:"text/markdown"}));a.download="playbook.md";a.click();};
+  notes.forEach(n=>v.appendChild(el(`<div class="card"><p class="muted">${esc(n.when)} · ${esc(n.machine||"Unknown machine")}</p><p>${esc(n.talk)}</p><p><b>Cause:</b> ${esc(n.cause)}<br><b>Fix:</b> ${esc(n.fix)}</p></div>`)));
+}
+
+
+function howto(v){
+  v.appendChild(el(`<div class="card"><h2>How to use</h2><ol>
+<li><b>Open the link</b> on your phone in Safari or Chrome.</li>
+<li><b>Add it to your home screen:</b> on iPhone tap Share, then "Add to Home Screen". On Android tap the menu (&#8942;), then "Add to Home screen".</li>
+<li><b>Intake:</b> before a service call, tick what the customer has sent: machine info, the problem, photos, and the business side.</li>
+<li><b>Priority quote:</b> on Intake, enter the cost per day down and the days until the factory tech versus you. It shows the downtime the customer avoids and a priority fee at 25%.</li>
+<li><b>Dead machine:</b> when a machine won't come up, answer Yes or No step by step: voltage, air pressure, safety circuit, bypasses, HMI alarm, recreate the problem. A "No" shows what to check.</li>
+<li><b>Manuals:</b> the machine list. Manuals aren't loaded yet; tell Justin which makers and models to confirm.</li>
+<li><b>Capture:</b> on the job, type or dictate what you saw, the root cause, and the fix, then tap Save entry. "Export playbook" saves all entries as a file.</li>
+</ol><p class="muted">Your checkmarks and notes stay in your own phone's browser. Nothing is sent anywhere.</p></div>`));
+}
+
+function render(){nav();const v=document.getElementById("view");v.innerHTML="";({howto,intake,dead,library,capture})[tab](v);}
+render();
+
+</script>
+</body></html>
